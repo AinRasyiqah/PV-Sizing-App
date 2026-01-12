@@ -2,6 +2,14 @@ import math
 import streamlit as st
 import pandas as pd
 import streamlit.components.v1 as components
+import numpy as np                 
+import matplotlib.pyplot as plt
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.pagesizes import A4
+from reportlab.lib import colors
+import io
+   
 
 # -------------------------
 # CONFIG
@@ -765,8 +773,8 @@ if st.session_state.page == "part_b":
     
     # Final check and display the outcome (COMPLETED THE TRUNCATED SECTION)
     if input_Nt == 7 and input_num_mppt_inv == 2:
-        if total_modules_displayed == 7:
-            st.success(f"Total Modules Configured: $\\mathbf{{{total_modules_displayed}}}$ (Target: $\\mathbf{{{input_Nt}}}$)")
+        if total_modules_configured == 7: # Use total_modules_configured which is set to 7 in this custom case
+            st.success(f"Total Modules Configured: $\\mathbf{{{total_modules_configured}}}$ (Target: $\\mathbf{{{input_Nt}}}$)")
             st.info("The custom configuration **$1 \\times 3$ and $1 \\times 4$** has been applied to use all 7 modules.")
         else:
             st.error("Total modules configured does not match the custom rule.")
@@ -782,14 +790,26 @@ if st.session_state.page == "part_b":
 
     st.markdown("---")
 
+  
     # -------------------------
-    # NEXT PAGE BUTTON (Part B → Part C)
+    # NAVIGATION BUTTONS (Part B)
     # -------------------------
-    col1, col2, col3 = st.columns([4, 1, 4])
-    with col2:
-        if st.button("➡️ Next (Part C)"):
+    col1, col2, col3 = st.columns([1, 1, 1])
+
+    with col1:
+        if st.button("⬅️ Back to Part A"):
+            st.session_state.page = "tool"
+            st.rerun()
+
+    with col3:
+        if st.button("Next: Part C ➡️"):
             st.session_state.page = "part_c"
             st.rerun()
+
+     # -------------------------
+
+
+
 # -------------------------
 # NAVIGATION & STATE MANAGEMENT
 # -------------------------
@@ -817,7 +837,7 @@ if "Ns_prev" not in st.session_state: st.session_state.Ns_prev = 9 # Removed fro
 
 # Results from Steps 3, 4, and 5
 if 'Ns_max_opt' not in st.session_state: st.session_state.Ns_max_opt = 0 
-if 'Ns_min_opt' not in st.session_state: st.session_state.Ns_min_opt = 0 
+if 'Ns_min_opt' not in st.session_state: st.session_state.Ns_opt = 0 
 if 'num_optimizers_c3' not in st.session_state: st.session_state.num_optimizers_c3 = 0 
 
 # Results for Step 6
@@ -912,199 +932,508 @@ def main_menu():
         st.button("⬅️ Previous: Part A", on_click=navigate_to, args=("part_a",))
     with col_nav3:
         # *** MODIFIED NAVIGATION: GOES TO PART C ***
-        st.button("Next: Part C ➡️", on_click=navigate_to, args=("part_c",), type="primary")
+        st.button("Next: Part C ➡️", on_click=navigate_to, args=("part_c",))
 
 # ==============================================================================
-# PART C: Sizing with DC Power Optimiser (Steps 1, 2, 3, 4, 5)
+# PART C: Sizing with DC Power Optimiser 
 # ==============================================================================
 def part_c_sizing():
-    
-    # --- LOAD NECESSARY VARIABLES (From Session State) ---
+    import math
+    import streamlit as st
+    import pandas as pd
+
+    # --- LOAD NECESSARY VARIABLES ---
     final_modules = st.session_state.get("final_modules", 7)
     panel_power = st.session_state.get("panel_power", 450)
-    
-    # Set STC Temperature globally
     T_STC = 25.0
-    
+
+    # TITLE
     st.title("🔋 Part C : Sizing with DC Power Optimiser")
     st.caption("Determine the required DC power optimiser size, count, and string limits.")
-    
-    # --- GLOBAL PARAMETERS FOR STEPS 3 & 4 (Editable Section) ---
     st.markdown("---")
+
+    # ==============================================================================
+    # GLOBAL PARAMETERS
+    # ==============================================================================
     st.subheader("Global Electrical and Temperature Parameters")
 
-    # The input fields below update the session state variables used in Steps 3 and 4
     with st.expander("Optimiser and PV Module Electrical Parameters", expanded=False):
         col1, col2, col3, col4 = st.columns(4)
 
-        # PV Module Parameters 
-        st.session_state.c3_Voc_STC = col1.number_input("PV Module $V_{oc,STC}$ (V)", value=st.session_state.c3_Voc_STC, step=0.1, key="c3_Voc_STC_input", help="Open Circuit Voltage at STC")
-        st.session_state.c3_Vpmax_STC = col1.number_input("PV Module $V_{pmax,STC}$ (V)", value=st.session_state.c3_Vpmax_STC, step=0.1, key="c3_Vpmax_STC_input", help="Maximum Power Voltage at STC")
-        
-        # Temperature Coefficients
-        st.session_state.c3_beta_Voc = col2.number_input("Temp Coeff $\\beta_{V_{oc}}$ ($\\%/^\circ\\text{C}$)", value=st.session_state.c3_beta_Voc, step=0.01, key="c3_beta_Voc_input", help="Temperature Coefficient of $V_{oc}$")
-        st.session_state.c3_beta_Vpmax = col2.number_input("Temp Coeff $\\beta_{V_{pmax}}$ ($\\%/^\circ\\text{C}$)", value=st.session_state.c3_beta_Vpmax, step=0.01, key="c3_beta_Vpmax_input", help="Temperature Coefficient of $V_{pmax}$")
-        
-        # Temperature Parameters 
-        st.session_state.c3_Tmod_min = col3.number_input("Min Module Temp $T_{mod,min}$ ($^\circ\\text{C}$)", value=st.session_state.c3_Tmod_min, step=1.0, key="c3_Tmod_min_input", help="Lowest expected module temperature.")
-        st.session_state.c3_Tmod_max = col3.number_input("Max Module Temp $T_{mod,max}$ ($^\circ\\text{C}$)", value=st.session_state.c3_Tmod_max, step=1.0, key="c3_Tmod_max_input", help="Highest expected module temperature.")
-        col3.number_input("STC Temp $T_{STC}$ ($^\circ\\text{C}$)", value=T_STC, disabled=True, key="c3_T_STC_display", help="Standard Test Condition Temperature (25°C)")
-        
-        # Optimizer Limits (For Step 3)
-        st.session_state.c3_Vmax_abs_opt = col4.number_input("Optimiser Max Abs V ($V_{max,abs,opt}$, V)", value=st.session_state.c3_Vmax_abs_opt, step=1.0, key="c3_Vmax_abs_opt_input", help="Maximum absolute DC input voltage limit.")
-        st.session_state.c3_Vmax_mppt_opt = col4.number_input("Optimiser Max MPPT V ($V_{max,mppt,opt}$, V)", value=st.session_state.c3_Vmax_mppt_opt, step=1.0, key="c3_Vmax_mppt_opt_input", help="Maximum MPPT voltage limit.")
-        
-        # New Inputs for Step 4 based on image pattern
-        # The V_s_max is technically only used for the old, flawed calculation (4b) but kept as an input for completeness
-        st.session_state.Vs_max = col1.number_input("Max System Voltage ($V_{s,max}$, V)", value=st.session_state.Vs_max, step=10.0, key="c4_Vs_max_input")
-        st.session_state.c4_Vmin_mppt_opt = col2.number_input("Optimiser Min MPPT V ($V_{min,mppt,opt}$, V)", value=st.session_state.c4_Vmin_mppt_opt, step=0.1, key="c4_Vmin_mppt_opt_input", help="Minimum MPPT voltage required by the optimiser.")
+        st.session_state.c3_Voc_STC = col1.number_input(
+            "PV Module $V_{oc,STC}$ (V)",
+            value=float(st.session_state.c3_Voc_STC), step=0.1)
 
+        st.session_state.c3_Vpmax_STC = col1.number_input(
+            "PV Module $V_{pmax,STC}$ (V)",
+            value=float(st.session_state.c3_Vpmax_STC), step=0.1)
 
-    # =========================================================
-    # STEP 1: Estimate total number of PV module
-    # =========================================================
-    st.header("Step 1: Estimate total number of PV module ($N_t$)")
-    st.info("The total number of PV modules is taken directly from the result of Part A.")
-    # Editable for simulation purposes
-    st.session_state.final_modules = st.number_input("Total Modules ($N_t$)", min_value=1, value=final_modules, key="c1_Nt_input")
-    st.success(f"**Total Number of PV Modules ($N_t$):** **{st.session_state.final_modules} modules**")
+        st.session_state.c3_beta_Voc = col2.number_input(
+            "Temp Coeff βVoc (%/°C)",
+            value=float(st.session_state.c3_beta_Voc), step=0.01)
+
+        st.session_state.c3_beta_Vpmax = col2.number_input(
+            "Temp Coeff βVpmax (%/°C)",
+            value=float(st.session_state.c3_beta_Vpmax), step=0.01)
+
+        st.session_state.c3_Tmod_min = col3.number_input(
+            "Min Module Temp (°C)",
+            value=int(st.session_state.c3_Tmod_min), step=1)
+
+        st.session_state.c3_Tmod_max = col3.number_input(
+            "Max Module Temp (°C)",
+            value=int(st.session_state.c3_Tmod_max), step=1)
+
+        col3.number_input("STC Temp (°C)", value=T_STC, disabled=True)
+
+        st.session_state.c3_Vmax_abs_opt = col4.number_input(
+            "Optimiser Max Abs V (V)",
+            value=float(st.session_state.c3_Vmax_abs_opt), step=1.0)
+
+        st.session_state.c3_Vmax_mppt_opt = col4.number_input(
+            "Optimiser Max MPPT Voltage (V)",
+            value=float(st.session_state.c3_Vmax_mppt_opt), step=1.0)
+
+        st.session_state.Vs_max = col1.number_input(
+            "Max System Voltage (V)",
+            value=int(st.session_state.Vs_max), step=10)
+
+        st.session_state.c4_Vmin_mppt_opt = col2.number_input(
+            "Optimiser Min MPPT V (V)",
+            value=float(st.session_state.c4_Vmin_mppt_opt), step=0.1)
 
     st.markdown("---")
+# ==============================================================================
+    # STEP 1
+    # ==============================================================================
+    st.header("Step 1: Estimate total number of PV modules ($N_t$)")
+    st.session_state.final_modules = st.number_input(
+        "Total Modules ($N_t$)",
+        value=int(final_modules), min_value=1, step=1
+    )
+    st.success(f"Total Modules = **{st.session_state.final_modules}**")
+    st.markdown("---")
 
-    # =========================================================
-    # STEP 2: Determine size of DC power optimiser
-    # =========================================================
-    st.header("Step 2: Determine size of DC power optimiser ($P_{max,DC,in}$)")
-    st.info("The rated input DC power of the optimiser must be greater than or equal to the rated power of the PV module ($P_{max,STC}$).")
-
-    st.subheader("PV Module and Optimiser Power Parameters")
-    s2_c1, s2_c2 = st.columns(2)
-    with s2_c1:
-        st.session_state.panel_power = s2_c1.number_input("PV Module Rated Power ($P_{max,STC}$ / W)", 
-                                                         value=panel_power, step=10, key="module_power_c2_input")
-    with s2_c2:
-        st.session_state.opt_power_c2 = s2_c2.number_input("Rated Input DC Power Optimiser ($P_{max,DC,in}$ / W)", 
-                                                          value=st.session_state.opt_power_c2, step=5, key="opt_power_c2_input")
-
+    # ==============================================================================
+    # STEP 2
+    # ==============================================================================
+    st.header("Step 2: Determine size of DC power optimiser")
+    c1, c2 = st.columns(2)
+    st.session_state.panel_power = c1.number_input(
+        "PV Module Rated Power (W)",
+        value=int(panel_power), step=10
+    )
+    st.session_state.opt_power_c2 = c2.number_input(
+        "Optimiser Rated DC Input Power (W)",
+        value=int(st.session_state.opt_power_c2), step=5
+    )
     if st.session_state.opt_power_c2 >= st.session_state.panel_power:
-        st.success(f"**Selection:** $\\mathbf{{{st.session_state.opt_power_c2}}} \\text{{ W}} \\ge \\mathbf{{{st.session_state.panel_power}}} \\text{{ W}}$. The optimiser is adequately sized.")
+        st.success("✔ Optimiser is adequately sized.")
     else:
-        st.error(f"**Warning:** $\\mathbf{{{st.session_state.opt_power_c2}}} \\text{{ W}} < \\mathbf{{{st.session_state.panel_power}}} \\text{{ W}}$. Choose an optimiser with a higher rated input power.")
-    
+        st.error("⚠ Optimiser undersized — increase rating.")
     st.markdown("---")
 
-    
-    # =========================================================
-    # STEP 3: Determine Maximum String Length Limit
-    # =========================================================
+    # ==============================================================================
+    # STEP 3
+    # ==============================================================================
     st.header("Step 3: Determine Maximum String Length Limit")
 
-    st.markdown("Enter optimiser and PV voltage parameters to find maximum number of modules in series.")
-
-    # --- i) Maximum Voltage Limit ---
-    with st.expander("i) Maximum Voltage Limit (Absolute)"):
+    with st.expander("i) Maximum Voltage Limit"):
         col1, col2 = st.columns(2)
-        Vmax_abs_opt = col1.number_input("Optimiser Absolute Max Voltage (Vmax_abs_opt)", value=125.0, step=1.0)
-        Voc_max = col2.number_input("PV Voc Max (V)", value=49.97, step=0.1)
+        Vmax_abs_opt = col1.number_input(
+            "Optimiser Max Absolute Voltage (V)",
+            value=125.0, step=1.0, key="c3_max_abs"
+        )
+        Voc_max = col2.number_input(
+            "PV Voc Max (V)",
+            value=49.97, step=0.1, key="c3_voc_max"
+        )
+        Ns_max_opt_1 = int(Vmax_abs_opt // Voc_max) if Voc_max > 0 else 0
+        st.success(f"Max by Abs Voltage = **{Ns_max_opt_1} modules**")
 
-        if Voc_max > 0:
-            Ns_max_opt_1 = int(Vmax_abs_opt // Voc_max)
-        else:
-            Ns_max_opt_1 = 0
-
-        st.success(f"Maximum Modules in Series (Ns_max_opt_1): **{Ns_max_opt_1} modules**")
-
-    # --- ii) Maximum MPPT Voltage Limit ---
-    with st.expander("ii) Maximum MPPT Voltage Limit"):
+    with st.expander("ii) Max MPPT Voltage Limit"):
         col3, col4 = st.columns(2)
-        Vmax_mppt_opt = col3.number_input("Optimiser Max MPPT Voltage (Vmax_mppt_opt)", value=105.0, step=1.0)
-        Vpmax_max = col4.number_input("PV Vpmax Max (V)", value=42.23, step=0.1)
+        Vmax_mppt_opt = col3.number_input(
+            "Optimiser Max MPPT Voltage (V)",
+            value=105.0, step=1.0, key="c3_mppt_max"
+        )
+        Vpmax_max = col4.number_input(
+            "PV Vpmax Max (V)",
+            value=42.23, step=0.1, key="c3_vpmax_max"
+        )
+        Ns_max_opt_2 = int(Vmax_mppt_opt // Vpmax_max) if Vpmax_max > 0 else 0
 
-        if Vpmax_max > 0:
-            Ns_max_opt_2 = int(Vmax_mppt_opt // Vpmax_max)
-        else:
-            Ns_max_opt_2 = 0
-
-        st.success(f"Maximum Modules in Series (Ns_max_opt_2): **{Ns_max_opt_2} modules**")
-
-    # Final Ns_max_opt result (minimum of both)
     Ns_max_opt = min(Ns_max_opt_1, Ns_max_opt_2)
+    st.success(f"✔ Final Maximum Modules in Series = **{Ns_max_opt}**")
     st.markdown("---")
-    st.success(f"**Final Maximum Modules in Series (Ns_max_opt): {Ns_max_opt} modules**")
 
-        # =========================================================
-    # STEP 4: Determine Minimum String Length Limit
-    # =========================================================
-    st.header("Step 4: Determine Minimum String Length Limit")
-
-    st.markdown("Enter optimiser and PV voltage parameters to find minimum number of modules in series.")
-
+    # ==============================================================================
+    # STEP 4
+    # ==============================================================================
+    st.header("Step 4: Minimum String Length Limit")
     col1, col2 = st.columns(2)
-    Vmin_mppt_opt = col1.number_input("Optimiser Min MPPT Voltage (Vmin_mppt_opt)", value=16.0, step=0.1)
-    Vpmax_min = col2.number_input("PV Vpmax Min (V)", value=35.0, step=0.1)
 
-    import math
-    if Vpmax_min > 0:
-        Ns_min_opt = math.ceil(Vmin_mppt_opt / Vpmax_min)
-    else:
-        Ns_min_opt = 0
+    Vmin_mppt_opt = col1.number_input(
+        "Optimiser Min MPPT Voltage (V)", value=16.0, step=0.1, key="c4_min_mppt"
+    )
+    Vpmax_min = col2.number_input(
+        "PV Vpmax Min (V)", value=35.0, step=0.1, key="c4_vpmax_min"
+    )
 
+    Ns_min_opt = math.ceil(Vmin_mppt_opt / Vpmax_min)
+    st.success(f"✔ Minimum Modules in Series = **{Ns_min_opt}**")
     st.markdown("---")
-    st.success(f"**Final Minimum Modules in Series (Ns_min_opt): {Ns_min_opt} modules**")
 
- # =========================================================
-    # STEP 5 : Determine the required number of DC power optimiser
-    # =========================================================
-    st.header("Step 5 : Determine the Required Number of DC Power Optimiser ($N_{opt}$)")
-    st.info("Insert the parameter values below. The app will calculate and show the final configuration directly (no formula displayed).")
+    # ==============================================================================
+    # STEP 5 — FINAL CONFIGURATION STRING (SIMPLE)
+    # ==============================================================================
+    st.header("Step 5: Final Configuration String")
+
+    # Later you will compute automatically. For now:
+    string_1_units = 3
+    string_2_units = 4
+
+    st.success(f"""
+     • **String 1:** {string_1_units} units of P485 DC Power Optimiser  
+    • **String 2:** {string_2_units} units of P485 DC Power Optimiser
+    """)
+    st.markdown("---")
+
+    # ==============================================================================
+    # STEP 6 — SCHEMATIC + LABEL TABLE
+    # ==============================================================================
+    st.header("Step 6: Number of Optimisers + Schematic Diagram")
+
+    label_table = pd.DataFrame({
+        "Module": ["#A", "#B", "#C", "#D"],
+        "Position in String": ["1", "1", "3", "4"]
+    })
+
+    st.subheader("📐 Generated Schematic Diagram")
+
+    if st.button("Generate Schematic Diagram"):
+        st.image("schematic_fixed.png", caption="PV System Schematic Diagram", width=600)
+        st.subheader("📌 Module Label Mapping (Auto-Generated)")
+        st.table(label_table)
+
+        st.markdown("---")
+        colA, colB = st.columns(2)
+        with colA:
+            st.button("⬅️ Previous: Part B", on_click=navigate_to, args=("part_b",))
+        with colB:
+            st.button("Next: Part D ➡️", on_click=navigate_to, args=("part_d",))
+
+
+def part_d_performance():
+    import numpy as np
+    import matplotlib.pyplot as plt
+    import streamlit as st
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib import colors
+    import io
+    import datetime
+
+    # =================================================
+    # TITLE
+    # =================================================
+    st.title("📊 Part D: Performance Analysis (With vs Without DC Optimiser)")
+
+    # =================================================
+    # PANEL PARAMETERS
+    # =================================================
+    P_stc = 450
+    Vmp_stc = 41.5
+    Imp_stc = 10.85
+    n_panels = 7
+    eta_opt = 0.995
+
+    # =================================================
+    # FUNCTIONS
+    # =================================================
+    def panel_power(G):
+        return P_stc * (G / 1000)
+
+    def panel_current(G):
+        return Imp_stc * (G / 1000)
+
+    # =================================================
+    # SCENARIO CALCULATIONS
+    # =================================================
+    # Full Sun
+    P_no_opt_full = n_panels * panel_power(1000)
+    P_opt_full = eta_opt * P_no_opt_full
+
+    # Mild Shading
+    G_mild = [900] + [1000] * 6
+    I_mild = [panel_current(G) for G in G_mild]
+    I_string_mild = min(I_mild)
+    V_mild = [Vmp_stc * min(I_string_mild / panel_current(G), 1) for G in G_mild]
+    P_no_opt_mild = sum(V_mild) * I_string_mild
+    P_opt_mild = eta_opt * sum(panel_power(G) for G in G_mild)
+
+    # Strong Shading
+    G_strong = [500, 1000, 500, 1000, 500, 1000, 1000]
+    I_strong = [panel_current(G) for G in G_strong]
+    I_string_strong = min(I_strong)
+    V_strong = [Vmp_stc * min(I_string_strong / panel_current(G), 1) for G in G_strong]
+    P_no_opt_strong = sum(V_strong) * I_string_strong
+    P_opt_strong = eta_opt * sum(panel_power(G) for G in G_strong)
+
+    # =================================================
+    # GAIN CALCULATIONS
+    # =================================================
+    gain_percent = [
+        (P_opt_full - P_no_opt_full) / P_no_opt_full * 100,
+        (P_opt_mild - P_no_opt_mild) / P_no_opt_mild * 100,
+        (P_opt_strong - P_no_opt_strong) / P_no_opt_strong * 100
+    ]
+
+    # =================================================
+    # INFO SUMMARY
+    # =================================================
+    st.markdown("### 🔍 Performance Analysis Overview")
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Max Gain (%)", f"{max(gain_percent):.1f}")
+    col2.metric("Worst Case (No Optimiser)", f"{P_no_opt_strong:.0f} W")
+    col3.metric("Recovered Power", f"{(P_opt_strong - P_no_opt_strong):.0f} W")
+
+    # Scenario selection
+    st.markdown("### 🎚 Select Shading Scenario")
+    scenario = st.radio(
+        "Choose operating condition:",
+        ["Full Sun", "Mild Shading", "Strong Shading"],
+        horizontal=True
+    )
+
+    if scenario == "Full Sun":
+        st.success(f"Gain: {gain_percent[0]:.2f}%")
+    elif scenario == "Mild Shading":
+        st.warning(f"Gain: {gain_percent[1]:.2f}%")
+    else:
+        st.error(f"Gain: {gain_percent[2]:.2f}%")
+
+    # =================================================
+    # TABLE DISPLAY
+    # =================================================
+    st.subheader("Power Output Comparison (W)")
+    st.table({
+        "Scenario": ["Full Sun", "Mild Shading", "Strong Shading"],
+        "Without Optimiser": [P_no_opt_full, P_no_opt_mild, P_no_opt_strong],
+        "With Optimiser": [P_opt_full, P_opt_mild, P_opt_strong],
+        "Gain (%)": gain_percent
+    })
+
+    # =================================================
+    # GRAPHS
+    # =================================================
+    labels = ["Full Sun", "Mild Shading", "Strong Shading"]
+    no_opt = [P_no_opt_full, P_no_opt_mild, P_no_opt_strong]
+    opt = [P_opt_full, P_opt_mild, P_opt_strong]
+
+    x = np.arange(len(labels))
+    width = 0.35
+
+    # Bar chart 1
+    fig, ax = plt.subplots(figsize=(6,4))
+    ax.bar(x - width/2, no_opt, width, label="Without Optimiser", color='blue')
+    ax.bar(x + width/2, opt, width, label="With Optimiser", color='orange')
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels)
+    ax.set_ylabel("Power (W)")
+    ax.set_title("Power Output Comparison")
+    ax.legend()
+
+    # Bar chart 2
+    fig2, ax2 = plt.subplots(figsize=(6,4))
+    ax2.bar(labels, gain_percent, color="green")
+    ax2.set_ylabel("Gain (%)")
+    ax2.set_title("Percentage Power Gain")
 
     col1, col2 = st.columns(2)
     with col1:
-        Nt = st.number_input("Total PV Modules ($N_t$)", min_value=1, value=7, step=1, key="c5_Nt")
+        st.pyplot(fig)
     with col2:
-        P_opt = st.number_input("Optimiser Model Rated Power (W)", min_value=100, value=485, step=5, key="c5_Popt")
+        st.pyplot(fig2)
 
-    # --- Logic / calculation (hidden from user) ---
-    # Each module requires one optimiser
-    N_opt = Nt
-
-    # Determine string configuration (example logic)
-    if Nt == 7:
-        string_config = [
-            {"string": 1, "units": 3, "model": f"P{P_opt} DC Power Optimiser"},
-            {"string": 2, "units": 4, "model": f"P{P_opt} DC Power Optimiser"},
-        ]
-    else:
-        # Generic fallback (simple equal split)
-        half = Nt // 2
-        string_config = [
-            {"string": 1, "units": half, "model": f"P{P_opt} DC Power Optimiser"},
-            {"string": 2, "units": Nt - half, "model": f"P{P_opt} DC Power Optimiser"},
-        ]
-
-    # --- Display results ---
-    st.success(f"Total Required DC Power Optimisers ($N_{{opt}}$): **{N_opt} units**")
-
-    st.markdown("### 🔹 Final String Configuration:")
-    for s in string_config:
-        st.write(f"**String {s['string']}:** {s['units']} units of {s['model']}")
-
-    # Save results
-    st.session_state.num_optimizers_c3 = N_opt
-
-    
-  # --- END OF PART C (Step 5) ---
+    # =================================================
+    # PROFESSIONAL PDF REPORT
+    # =================================================
     st.markdown("---")
-    st.success("✅ You have completed Part C: Sizing with DC Power Optimiser!")
+    if st.button("📄 Generate PDF Report"):
+        buffer = io.BytesIO()
+        doc = SimpleDocTemplate(buffer, pagesize=A4)
+        styles = getSampleStyleSheet()
+        elements = []
 
-    col_end1, col_end2, col_end3 = st.columns([1, 1, 1])
-    with col_end2:
-        if st.button("🏠 Return to Main Menu"):
+        # Title & subtitle
+        elements.append(Paragraph("<b>PV PERFORMANCE ANALYSIS REPORT</b>", styles['Title']))
+        elements.append(Spacer(1, 16))
+        elements.append(Paragraph(
+            "<i>Comparison of Power Output With and Without DC Optimiser</i>",
+            styles['Heading3']
+        ))
+        elements.append(Spacer(1, 20))
+
+        # System description
+        elements.append(Paragraph("<b>System Description</b>", styles['Heading2']))
+        elements.append(Paragraph(
+            f"• Number of Panels: {n_panels}<br/>"
+            f"• Panel Rating: {P_stc} W<br/>"
+            f"• Vmp: {Vmp_stc} V<br/>"
+            f"• Imp: {Imp_stc} A<br/>"
+            f"• DC Optimiser Efficiency: {eta_opt*100:.1f}%",
+            styles['Normal']
+        ))
+        elements.append(Spacer(1, 20))
+
+        # Shading scenarios
+        elements.append(Paragraph("<b>Shading Scenarios Evaluated</b>", styles['Heading2']))
+        elements.append(Paragraph(
+            "1. <b>Full Sun:</b> All panels at 1000 W/m²<br/>"
+            "2. <b>Mild Shading:</b> 1 panel at 900 W/m²<br/>"
+            "3. <b>Strong Shading:</b> 3 panels at 500 W/m²<br/>",
+            styles['Normal']
+        ))
+        elements.append(Spacer(1, 20))
+
+        # Summary table
+        elements.append(Paragraph("<b>Power Output Summary</b>", styles['Heading2']))
+        table = Table([
+            ["Scenario", "Without Opt (W)", "With Opt (W)", "Gain (%)"],
+            ["Full Sun", f"{P_no_opt_full:.2f}", f"{P_opt_full:.2f}", f"{gain_percent[0]:.2f}"],
+            ["Mild Shading", f"{P_no_opt_mild:.2f}", f"{P_opt_mild:.2f}", f"{gain_percent[1]:.2f}"],
+            ["Strong Shading", f"{P_no_opt_strong:.2f}", f"{P_opt_strong:.2f}", f"{gain_percent[2]:.2f}"],
+        ], colWidths=[120, 120, 120, 80])
+
+        table.setStyle(TableStyle([
+            ('GRID', (0,0), (-1,-1), 1, colors.black),
+            ('BACKGROUND', (0,0), (-1,0), colors.lightgrey),
+            ('FONTNAME', (0,0), (-1,0), 'Helvetica-Bold'),
+            ('ALIGN', (1,1), (-1,-1), 'CENTER'),
+        ]))
+
+        elements.append(table)
+        elements.append(Spacer(1, 24))
+
+        # Save and insert charts
+        fig.savefig("power_chart.png")
+        fig2.savefig("gain_chart.png")
+
+        elements.append(Paragraph("<b>Power Output Comparison Chart</b>", styles['Heading2']))
+        elements.append(Image("power_chart.png", width=400, height=260))
+        elements.append(Spacer(1, 20))
+
+        elements.append(Paragraph("<b>Percentage Gain Chart</b>", styles['Heading2']))
+        elements.append(Image("gain_chart.png", width=400, height=260))
+        elements.append(Spacer(1, 20))
+
+        # Footer
+        today = datetime.date.today().strftime("%d %B %Y")
+        elements.append(Paragraph(f"<i>Report generated on {today}</i>", styles['Normal']))
+
+        doc.build(elements)
+        buffer.seek(0)
+
+        st.download_button(
+            "⬇ Download PDF",
+            buffer,
+            file_name="PV_Performance_Report.pdf",
+            mime="application/pdf"
+        )
+
+    # =================================================
+    # FINISH & RETURN TO MENU (ONLY PART D)
+    # =================================================
+    st.markdown("---")
+
+    col1, col2, col3 = st.columns([3, 2, 3])
+    with col2:
+        if st.button("Finish & Return to Menu"):
             st.session_state.page = "menu"
             st.rerun()
 
+def generate_schematic_svg_letters(string_config):
+    import string
+
+    labels = list(string.ascii_uppercase)
+
+    module_w, module_h = 80, 40
+    opt_w, opt_h = 50, 22
+    gap_x = 30
+    gap_y = 110
+    margin = 40
+
+    width = 1200
+    height = margin * 2 + 300
+
+    svg = [
+        f'<svg width="{width}" height="{height}" xmlns="http://www.w3.org/2000/svg">',
+        """
+        <style>
+            .module { fill:#fff; stroke:#000; stroke-width:1.5; }
+            .opt { fill:#f5f5f5; stroke:#000; stroke-width:1.2; }
+            .txt { font:14px sans-serif; font-weight:bold; }
+            .line { stroke:#000; stroke-width:1.2; }
+        </style>
+        """
+    ]
+
+    label_index = 0
+
+    for i, s in enumerate(string_config):
+        x0 = margin
+        y0 = margin + i * gap_y
+
+        svg.append(f'<text x="{x0}" y="{y0 - 10}" class="txt">String {s["string"]}</text>')
+
+        for u in range(s["units"]):
+            mx = x0 + u * (module_w + gap_x)
+            my = y0
+
+            svg.append(f'<rect x="{mx}" y="{my}" width="{module_w}" height="{module_h}" class="module"/>')
+
+            ox = mx + (module_w - opt_w) / 2
+            oy = my + module_h + 10
+            svg.append(f'<rect x="{ox}" y="{oy}" width="{opt_w}" height="{opt_h}" class="opt"/>')
+
+            label = labels[label_index]
+            label_index += 1
+
+            svg.append(
+                f'<text x="{ox + opt_w/2}" y="{oy + 15}" text-anchor="middle" class="txt">#{label}</text>'
+            )
+
+            svg.append(
+                f'<line x1="{mx + module_w/2}" y1="{my + module_h}" '
+                f'x2="{ox + opt_w/2}" y2="{oy}" class="line"/>'
+            )
+
+    svg.append("</svg>")
+    return "\n".join(svg)
+
+
 # -------------------------
-# PART C : Sizing with DC Power Optimiser (Display Control)
+# Main app: Page control
 # -------------------------
+if "page" not in st.session_state:
+    st.session_state.page = "part_c"
+
 if st.session_state.page == "part_c":
     part_c_sizing()
+elif st.session_state.page == "part_d":
+    part_d_performance()
+elif st.session_state.page == "part_b":
+    # Part B logic is already defined in the global scope check (line 159)
+    pass
+elif st.session_state.page == "tool":
+    # Part A logic is already defined in the global scope check (line 49)
+    pass
+else:
+    # Default to menu if page state is not set or recognized
+    main_menu()
+
+# --- Added schematic generator ---
+
+#

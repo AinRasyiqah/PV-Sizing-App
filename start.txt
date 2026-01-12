@@ -1,2 +1,2 @@
 cd "C:\Users\Acer\Desktop\streamlit-pv-dimensioning-starter"
-streamlit run app_full_fixed_v3.py
+streamlit run app.py
